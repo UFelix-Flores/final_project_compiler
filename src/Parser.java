@@ -16,17 +16,8 @@ public class Parser {
         Token table = expect(TokenType.IDENTIFIER, "SYNTACTIC_EXPECTED_TABLE");
         if (table != null) statement.table = table.lexeme;
 
-        // TODO SERIE 2:
-        // Implementar parseo de WHERE opcional:
-        // WHERE <columna> <operador> <literal> (AND|OR <columna> <operador> <literal>)*
-        // Debe llenar statement.where con SourceSpan exactos.
         if (match(TokenType.WHERE)) {
-            Token current = current();
-            result.diagnostics.add(new Diagnostic(
-                "SYNTACTIC_EXPECTED_WHERE_OPERAND",
-                "Soporte WHERE pendiente: implemente el AST de condiciones.",
-                current.span));
-            while (!check(TokenType.EOF) && !check(TokenType.SEMICOLON)) advance();
+            statement.where = parseConditionChain();
         }
 
         if (check(TokenType.SEMICOLON)) advance();
@@ -34,6 +25,76 @@ public class Parser {
             result.diagnostics.add(new Diagnostic("SYNTACTIC_UNEXPECTED_TOKEN", "Token inesperado: " + current().lexeme, current().span));
         }
         return statement;
+    }
+
+    private ConditionChain parseConditionChain() {
+        ConditionChain chain = new ConditionChain();
+        WhereCondition first = parseCondition();
+        if (first == null) return chain;
+        chain.conditions.add(first);
+
+        while (check(TokenType.AND) || check(TokenType.OR)) {
+            String connector = current().lexeme.toUpperCase();
+            advance();
+            chain.connectors.add(connector);
+            WhereCondition next = parseCondition();
+            if (next == null) break;
+            chain.conditions.add(next);
+        }
+        return chain;
+    }
+
+    private WhereCondition parseCondition() {
+        // Expect column identifier
+        if (!check(TokenType.IDENTIFIER)) {
+            result.diagnostics.add(new Diagnostic(
+                "SYNTACTIC_EXPECTED_WHERE_OPERAND",
+                "Se esperaba columna en condición WHERE",
+                current().span));
+            return null;
+        }
+        Token colToken = advance();
+        SourceSpan columnSpan = colToken.span;
+
+        // Expect operator
+        if (!isOperator(current().type)) {
+            result.diagnostics.add(new Diagnostic(
+                "SYNTACTIC_EXPECTED_WHERE_OPERAND",
+                "Se esperaba operador en condición WHERE",
+                current().span));
+            return null;
+        }
+        Token opToken = advance();
+        SourceSpan operatorSpan = opToken.span;
+        String operator = opToken.lexeme;
+
+        // Expect literal
+        Token litToken = current();
+        LiteralType litType;
+        if (check(TokenType.NUMBER)) {
+            litType = LiteralType.NUMBER;
+        } else if (check(TokenType.STRING)) {
+            litType = LiteralType.STRING;
+        } else if (check(TokenType.TRUE) || check(TokenType.FALSE)) {
+            litType = LiteralType.BOOLEAN;
+        } else {
+            result.diagnostics.add(new Diagnostic(
+                "SYNTACTIC_EXPECTED_WHERE_OPERAND",
+                "Se esperaba literal en condición WHERE",
+                current().span));
+            return null;
+        }
+        advance();
+        SourceSpan literalSpan = litToken.span;
+
+        return new WhereCondition(
+            colToken.lexeme, operator, litToken.lexeme, litType,
+            columnSpan, operatorSpan, literalSpan);
+    }
+
+    private boolean isOperator(TokenType t) {
+        return t == TokenType.EQUAL || t == TokenType.GREATER || t == TokenType.LESS
+            || t == TokenType.GREATER_EQUAL || t == TokenType.LESS_EQUAL || t == TokenType.NOT_EQUAL;
     }
 
     private void parseColumns(SelectStatement statement) {
